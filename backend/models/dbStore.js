@@ -8,24 +8,28 @@ import {
   MongooseReview
 } from './mongooseModels.js';
 
-// Helper to read local JSON DB
+function clone(obj) {
+  return JSON.parse(JSON.stringify(obj));
+}
+
 function readLocalDb() {
   try {
     if (fs.existsSync(localDbPath)) {
       const data = fs.readFileSync(localDbPath, 'utf-8');
       const db = JSON.parse(data);
-      if (db.listings && db.listings.length > 0) {
+      if (db.listings && db.listings.length > 0 && typeof db.listings[0].location === 'object') {
         return db;
       }
     }
-    return defaultDbData;
+    const seeded = clone(defaultDbData);
+    writeLocalDb(seeded);
+    return seeded;
   } catch (error) {
     console.error('Error reading local JSON database:', error);
-    return defaultDbData;
+    return clone(defaultDbData);
   }
 }
 
-// Helper to write local JSON DB
 function writeLocalDb(data) {
   try {
     fs.writeFileSync(localDbPath, JSON.stringify(data, null, 2), 'utf-8');
@@ -34,115 +38,159 @@ function writeLocalDb(data) {
   }
 }
 
-// Helper to generate a unique ID resembling MongoDB ObjectId
 function generateId() {
-  return Math.random().toString(16).substring(2, 10) + 
-         Math.random().toString(16).substring(2, 10) + 
-         Math.random().toString(16).substring(2, 10);
+  const part = () => Math.floor(Math.random() * 0xffffffff).toString(16).padStart(8, '0');
+  return part() + part() + part();
 }
 
-// Helper to populate user fields (e.g. host or guest)
-function populateUserInDoc(userId, db) {
-  const user = db.users.find(u => u._id === userId.toString());
+function sanitizeUser(user) {
   if (!user) return null;
-  const { password, ...safeUser } = user;
-  return safeUser;
+  const plain = typeof user.toObject === 'function' ? user.toObject() : { ...user };
+  delete plain.password;
+  return plain;
 }
 
-// Helper to populate listing details inside a document
-function populateListingInDoc(listingId, db) {
-  const listing = db.listings.find(l => l._id === listingId.toString());
+function populateUserInDoc(userId, db) {
+  if (!userId) return null;
+  const user = db.users.find((u) => u._id.toString() === userId.toString());
+  return sanitizeUser(user);
+}
+
+function populateListingInDoc(propertyId, db) {
+  if (!propertyId) return null;
+  const listing = db.listings.find((l) => l._id.toString() === propertyId.toString());
   if (!listing) return null;
-  const host = populateUserInDoc(listing.host, db);
+  const host = populateUserInDoc(listing.hostId, db);
   return { ...listing, host };
 }
 
-// MODEL ADAPTERS
+function toPlain(doc) {
+  if (!doc) return null;
+  return typeof doc.toObject === 'function' ? doc.toObject() : { ...doc };
+}
+
+function matchValue(docVal, queryVal) {
+  if (queryVal && typeof queryVal === 'object' && !Array.isArray(queryVal) && !(queryVal instanceof Date)) {
+    if ('$in' in queryVal) {
+      return queryVal.$in.map(String).includes(String(docVal));
+    }
+    if ('$nin' in queryVal) {
+      return !queryVal.$nin.map(String).includes(String(docVal));
+    }
+    if ('$gte' in queryVal && Number(docVal) < Number(queryVal.$gte)) return false;
+    if ('$lte' in queryVal && Number(docVal) > Number(queryVal.$lte)) return false;
+    if ('$gt' in queryVal && Number(docVal) <= Number(queryVal.$gt)) return false;
+    if ('$lt' in queryVal && Number(docVal) >= Number(queryVal.$lt)) return false;
+    if ('$all' in queryVal) {
+      const arr = Array.isArray(docVal) ? docVal.map((v) => v.toLowerCase()) : [];
+      return queryVal.$all.every((needed) => arr.includes(String(needed).toLowerCase()));
+    }
+    if ('$regex' in queryVal) {
+      const re = new RegExp(queryVal.$regex, queryVal.$options || 'i');
+      return re.test(String(docVal || ''));
+    }
+    return true;
+  }
+  return String(docVal) === String(queryVal);
+}
+
+function getNested(obj, path) {
+  return path.split('.').reduce((acc, part) => (acc ? acc[part] : undefined), obj);
+}
+
+function matchesQuery(doc, query) {
+  for (const [key, val] of Object.entries(query)) {
+    if (key === '$or' && Array.isArray(val)) {
+      const anyMatch = val.some((sub) => matchesQuery(doc, sub));
+      if (!anyMatch) return false;
+      continue;
+    }
+    const docVal = key.includes('.') ? getNested(doc, key) : doc[key];
+    if (!matchValue(docVal, val)) return false;
+  }
+  return true;
+}
+
+// USER MODEL ADAPTER
 export const UserModel = {
   async find(query = {}) {
-    if (!isLocalMock) return MongooseUser.find(query);
-    
+    if (!isLocalMock) return MongooseUser.find(query).lean();
     const db = readLocalDb();
-    return db.users.filter(user => {
-      for (let key in query) {
-        if (user[key] !== query[key]) return false;
-      }
-      return true;
-    });
+    return db.users.filter((u) => matchesQuery(u, query));
   },
 
   async findOne(query = {}) {
-    if (!isLocalMock) return MongooseUser.findOne(query);
-    
+    if (!isLocalMock) return MongooseUser.findOne(query).lean();
     const db = readLocalDb();
-    const found = db.users.find(user => {
-      for (let key in query) {
-        if (user[key] !== query[key]) return false;
-      }
-      return true;
-    });
-    return found || null;
+    return db.users.find((u) => matchesQuery(u, query)) || null;
   },
 
   async findById(id) {
-    if (!isLocalMock) return MongooseUser.findById(id);
-    
+    if (!isLocalMock) return MongooseUser.findById(id).lean();
     const db = readLocalDb();
-    const found = db.users.find(user => user._id === id.toString());
-    return found || null;
+    return db.users.find((u) => u._id.toString() === id.toString()) || null;
   },
 
   async create(userData) {
-    if (!isLocalMock) return MongooseUser.create(userData);
-    
+    const normalized = {
+      avatar: '',
+      phone: '',
+      role: userData.isHost || userData.role === 'host' ? 'host' : 'guest',
+      isHost: Boolean(userData.isHost || userData.role === 'host'),
+      ...userData
+    };
+    if (!isLocalMock) {
+      const created = await MongooseUser.create(normalized);
+      return toPlain(created);
+    }
     const db = readLocalDb();
     const newUser = {
       _id: generateId(),
-      role: 'guest',
       createdAt: new Date().toISOString(),
-      ...userData
+      ...normalized
     };
     db.users.push(newUser);
     writeLocalDb(db);
     return newUser;
+  },
+
+  async findByIdAndUpdate(id, updateData, options = { new: true }) {
+    if (!isLocalMock) {
+      return MongooseUser.findByIdAndUpdate(id, updateData, options).lean();
+    }
+    const db = readLocalDb();
+    const idx = db.users.findIndex((u) => u._id.toString() === id.toString());
+    if (idx === -1) return null;
+    db.users[idx] = { ...db.users[idx], ...updateData };
+    writeLocalDb(db);
+    return db.users[idx];
   }
 };
 
+// LISTING (PROPERTY) MODEL ADAPTER
 export const ListingModel = {
   async find(query = {}, populateHost = false) {
     if (!isLocalMock) {
       let q = MongooseListing.find(query);
       if (populateHost) {
-        q = q.populate('host', 'name email role');
+        q = q.populate('hostId', 'name email avatar phone role isHost createdAt');
       }
-      return q;
+      const docs = await q.lean();
+      return docs.map((d) => ({
+        ...d,
+        host: populateHost && d.hostId && typeof d.hostId === 'object' ? d.hostId : undefined,
+        hostId: d.hostId?._id ? d.hostId._id.toString() : d.hostId?.toString()
+      }));
     }
 
     const db = readLocalDb();
-    let results = db.listings.filter(listing => {
-      for (let key in query) {
-        // Simple search / regex filter matching if location is matching
-        if (key === 'location' && typeof query[key] === 'object') {
-          // If regex location search
-          const regexVal = query[key].$regex;
-          if (regexVal) {
-            const regex = new RegExp(regexVal, 'i');
-            if (!regex.test(listing.location)) return false;
-            continue;
-          }
-        }
-        if (listing[key] !== query[key]) return false;
-      }
-      return true;
-    });
-
+    let results = db.listings.filter((l) => matchesQuery(l, query));
     if (populateHost) {
-      results = results.map(listing => {
-        const host = populateUserInDoc(listing.host, db);
-        return { ...listing, host };
-      });
+      results = results.map((listing) => ({
+        ...listing,
+        host: populateUserInDoc(listing.hostId, db)
+      }));
     }
-
     return results;
   },
 
@@ -150,32 +198,40 @@ export const ListingModel = {
     if (!isLocalMock) {
       let q = MongooseListing.findById(id);
       if (populateHost) {
-        q = q.populate('host', 'name email role');
+        q = q.populate('hostId', 'name email avatar phone role isHost createdAt');
       }
-      return q;
+      const doc = await q.lean();
+      if (!doc) return null;
+      return {
+        ...doc,
+        host: populateHost && doc.hostId && typeof doc.hostId === 'object' ? doc.hostId : undefined,
+        hostId: doc.hostId?._id ? doc.hostId._id.toString() : doc.hostId?.toString()
+      };
     }
 
     const db = readLocalDb();
-    const listing = db.listings.find(l => l._id === id.toString());
+    const listing = db.listings.find((l) => l._id.toString() === id.toString());
     if (!listing) return null;
-
     if (populateHost) {
-      const host = populateUserInDoc(listing.host, db);
-      return { ...listing, host };
+      return { ...listing, host: populateUserInDoc(listing.hostId, db) };
     }
     return listing;
   },
 
   async create(listingData) {
-    if (!isLocalMock) return MongooseListing.create(listingData);
-
+    if (!isLocalMock) {
+      const created = await MongooseListing.create(listingData);
+      return toPlain(created);
+    }
     const db = readLocalDb();
     const newListing = {
       _id: generateId(),
       images: [],
       amenities: [],
-      rating: 4.8,
-      reviewsCount: 0,
+      cleaningFee: 0,
+      isActive: true,
+      ratingAverage: 0,
+      reviewCount: 0,
       createdAt: new Date().toISOString(),
       ...listingData
     };
@@ -186,68 +242,68 @@ export const ListingModel = {
 
   async findByIdAndUpdate(id, updateData, options = { new: true }) {
     if (!isLocalMock) {
-      return MongooseListing.findByIdAndUpdate(id, updateData, options);
+      return MongooseListing.findByIdAndUpdate(id, updateData, options).lean();
     }
-
     const db = readLocalDb();
-    const index = db.listings.findIndex(l => l._id === id.toString());
-    if (index === -1) return null;
-
-    db.listings[index] = {
-      ...db.listings[index],
-      ...updateData
-    };
+    const idx = db.listings.findIndex((l) => l._id.toString() === id.toString());
+    if (idx === -1) return null;
+    db.listings[idx] = { ...db.listings[idx], ...updateData };
     writeLocalDb(db);
-    return db.listings[index];
+    return db.listings[idx];
   },
 
   async findByIdAndDelete(id) {
-    if (!isLocalMock) return MongooseListing.findByIdAndDelete(id);
-
+    if (!isLocalMock) {
+      await MongooseBooking.deleteMany({ propertyId: id });
+      await MongooseReview.deleteMany({ propertyId: id });
+      return MongooseListing.findByIdAndDelete(id).lean();
+    }
     const db = readLocalDb();
-    const initialLength = db.listings.length;
-    db.listings = db.listings.filter(l => l._id !== id.toString());
-    
-    // Also delete bookings related to this listing
-    db.bookings = db.bookings.filter(b => b.listing !== id.toString());
-    
-    // Also delete reviews related to this listing
-    db.reviews = db.reviews.filter(r => r.listing !== id.toString());
-    
+    const before = db.listings.length;
+    db.listings = db.listings.filter((l) => l._id.toString() !== id.toString());
+    db.bookings = db.bookings.filter((b) => b.propertyId.toString() !== id.toString());
+    db.reviews = db.reviews.filter((r) => r.propertyId.toString() !== id.toString());
     writeLocalDb(db);
-    return initialLength > db.listings.length;
+    return before > db.listings.length;
   }
 };
 
+// BOOKING MODEL ADAPTER
 export const BookingModel = {
   async find(query = {}, populateFields = false) {
     if (!isLocalMock) {
-      let q = MongooseBooking.find(query);
+      let q = MongooseBooking.find(query).sort({ createdAt: -1 });
       if (populateFields) {
-        q = q.populate({
-          path: 'listing',
-          populate: { path: 'host', select: 'name email' }
-        }).populate('guest', 'name email');
+        q = q
+          .populate('propertyId')
+          .populate('guestId', 'name email avatar phone')
+          .populate('hostId', 'name email avatar phone');
       }
-      return q;
+      const docs = await q.lean();
+      return docs.map((d) => ({
+        ...d,
+        property: populateFields && d.propertyId && typeof d.propertyId === 'object' ? d.propertyId : undefined,
+        guest: populateFields && d.guestId && typeof d.guestId === 'object' ? d.guestId : undefined,
+        host: populateFields && d.hostId && typeof d.hostId === 'object' ? d.hostId : undefined,
+        propertyId: d.propertyId?._id ? d.propertyId._id.toString() : d.propertyId?.toString(),
+        guestId: d.guestId?._id ? d.guestId._id.toString() : d.guestId?.toString(),
+        hostId: d.hostId?._id ? d.hostId._id.toString() : d.hostId?.toString()
+      }));
     }
 
     const db = readLocalDb();
-    let results = db.bookings.filter(booking => {
-      for (let key in query) {
-        if (booking[key] !== query[key]) return false;
-      }
-      return true;
-    });
+    let results = db.bookings
+      .filter((b) => matchesQuery(b, query))
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 
     if (populateFields) {
-      results = results.map(booking => {
-        const listing = populateListingInDoc(booking.listing, db);
-        const guest = populateUserInDoc(booking.guest, db);
-        return { ...booking, listing, guest };
-      });
+      results = results.map((booking) => ({
+        ...booking,
+        property: populateListingInDoc(booking.propertyId, db),
+        guest: populateUserInDoc(booking.guestId, db),
+        host: populateUserInDoc(booking.hostId, db)
+      }));
     }
-
     return results;
   },
 
@@ -255,33 +311,48 @@ export const BookingModel = {
     if (!isLocalMock) {
       let q = MongooseBooking.findById(id);
       if (populateFields) {
-        q = q.populate({
-          path: 'listing',
-          populate: { path: 'host', select: 'name email' }
-        }).populate('guest', 'name email');
+        q = q
+          .populate('propertyId')
+          .populate('guestId', 'name email avatar phone')
+          .populate('hostId', 'name email avatar phone');
       }
-      return q;
+      const d = await q.lean();
+      if (!d) return null;
+      return {
+        ...d,
+        property: populateFields && d.propertyId && typeof d.propertyId === 'object' ? d.propertyId : undefined,
+        guest: populateFields && d.guestId && typeof d.guestId === 'object' ? d.guestId : undefined,
+        host: populateFields && d.hostId && typeof d.hostId === 'object' ? d.hostId : undefined,
+        propertyId: d.propertyId?._id ? d.propertyId._id.toString() : d.propertyId?.toString(),
+        guestId: d.guestId?._id ? d.guestId._id.toString() : d.guestId?.toString(),
+        hostId: d.hostId?._id ? d.hostId._id.toString() : d.hostId?.toString()
+      };
     }
 
     const db = readLocalDb();
-    const booking = db.bookings.find(b => b._id === id.toString());
+    const booking = db.bookings.find((b) => b._id.toString() === id.toString());
     if (!booking) return null;
-
     if (populateFields) {
-      const listing = populateListingInDoc(booking.listing, db);
-      const guest = populateUserInDoc(booking.guest, db);
-      return { ...booking, listing, guest };
+      return {
+        ...booking,
+        property: populateListingInDoc(booking.propertyId, db),
+        guest: populateUserInDoc(booking.guestId, db),
+        host: populateUserInDoc(booking.hostId, db)
+      };
     }
     return booking;
   },
 
   async create(bookingData) {
-    if (!isLocalMock) return MongooseBooking.create(bookingData);
-
+    if (!isLocalMock) {
+      const created = await MongooseBooking.create(bookingData);
+      return toPlain(created);
+    }
     const db = readLocalDb();
     const newBooking = {
       _id: generateId(),
-      status: 'pending',
+      status: 'confirmed',
+      paymentStatus: 'paid',
       createdAt: new Date().toISOString(),
       ...bookingData
     };
@@ -292,54 +363,58 @@ export const BookingModel = {
 
   async findByIdAndUpdate(id, updateData, options = { new: true }) {
     if (!isLocalMock) {
-      return MongooseBooking.findByIdAndUpdate(id, updateData, options);
+      return MongooseBooking.findByIdAndUpdate(id, updateData, options).lean();
     }
-
     const db = readLocalDb();
-    const index = db.bookings.findIndex(b => b._id === id.toString());
-    if (index === -1) return null;
-
-    db.bookings[index] = {
-      ...db.bookings[index],
-      ...updateData
-    };
+    const idx = db.bookings.findIndex((b) => b._id.toString() === id.toString());
+    if (idx === -1) return null;
+    db.bookings[idx] = { ...db.bookings[idx], ...updateData };
     writeLocalDb(db);
-    return db.bookings[index];
+    return db.bookings[idx];
   }
 };
 
+// REVIEW MODEL ADAPTER
 export const ReviewModel = {
   async find(query = {}, populateUser = false) {
     if (!isLocalMock) {
-      let q = MongooseReview.find(query);
+      let q = MongooseReview.find(query).sort({ createdAt: -1 });
       if (populateUser) {
-        q = q.populate('user', 'name email');
+        q = q.populate('guestId', 'name email avatar');
       }
-      return q;
+      const docs = await q.lean();
+      return docs.map((d) => ({
+        ...d,
+        guest: populateUser && d.guestId && typeof d.guestId === 'object' ? d.guestId : undefined,
+        guestId: d.guestId?._id ? d.guestId._id.toString() : d.guestId?.toString()
+      }));
     }
 
     const db = readLocalDb();
-    let results = db.reviews.filter(review => {
-      for (let key in query) {
-        if (review[key] !== query[key]) return false;
-      }
-      return true;
-    });
+    let results = db.reviews
+      .filter((r) => matchesQuery(r, query))
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 
     if (populateUser) {
-      results = results.map(review => {
-        const user = populateUserInDoc(review.user, db);
-        return { ...review, user };
-      });
+      results = results.map((review) => ({
+        ...review,
+        guest: populateUserInDoc(review.guestId, db)
+      }));
     }
-
     return results;
+  },
+
+  async findOne(query = {}) {
+    if (!isLocalMock) return MongooseReview.findOne(query).lean();
+    const db = readLocalDb();
+    return db.reviews.find((r) => matchesQuery(r, query)) || null;
   },
 
   async create(reviewData) {
     let newReview;
     if (!isLocalMock) {
-      newReview = await MongooseReview.create(reviewData);
+      const created = await MongooseReview.create(reviewData);
+      newReview = toPlain(created);
     } else {
       const db = readLocalDb();
       newReview = {
@@ -351,32 +426,29 @@ export const ReviewModel = {
       writeLocalDb(db);
     }
 
-    // Now recalculate rating and review count for the listing
-    await updateListingRating(reviewData.listing);
-
+    await updateListingRating(reviewData.propertyId);
     return newReview;
   }
 };
 
-async function updateListingRating(listingId) {
+export async function updateListingRating(propertyId) {
   if (!isLocalMock) {
-    const reviews = await MongooseReview.find({ listing: listingId });
+    const reviews = await MongooseReview.find({ propertyId }).lean();
     if (reviews.length === 0) return;
-    const avgRating = reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length;
-    await MongooseListing.findByIdAndUpdate(listingId, {
-      rating: parseFloat(avgRating.toFixed(1)),
-      reviewsCount: reviews.length
+    const avg = reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length;
+    await MongooseListing.findByIdAndUpdate(propertyId, {
+      ratingAverage: Number(avg.toFixed(2)),
+      reviewCount: reviews.length
     });
   } else {
     const db = readLocalDb();
-    const reviews = db.reviews.filter(r => r.listing === listingId.toString());
+    const reviews = db.reviews.filter((r) => r.propertyId.toString() === propertyId.toString());
     if (reviews.length === 0) return;
-    const avgRating = reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length;
-    
-    const index = db.listings.findIndex(l => l._id === listingId.toString());
-    if (index !== -1) {
-      db.listings[index].rating = parseFloat(avgRating.toFixed(1));
-      db.listings[index].reviewsCount = reviews.length;
+    const avg = reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length;
+    const idx = db.listings.findIndex((l) => l._id.toString() === propertyId.toString());
+    if (idx !== -1) {
+      db.listings[idx].ratingAverage = Number(avg.toFixed(2));
+      db.listings[idx].reviewCount = reviews.length;
       writeLocalDb(db);
     }
   }

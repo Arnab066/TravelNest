@@ -1,36 +1,52 @@
 import { ReviewModel, BookingModel } from '../models/dbStore.js';
 
-// @desc    Create listing review
+// @desc    Create a review for a completed/confirmed stay
 // @route   POST /api/reviews
-// @access  Private/Guest
+// @access  Private
 export const createReview = async (req, res) => {
   try {
-    const { listingId, rating, comment } = req.body;
+    const { propertyId, bookingId, rating, comment } = req.body;
 
-    if (!listingId || !rating || !comment) {
-      return res.status(400).json({ message: 'Please provide listing ID, rating, and comment' });
+    if (!propertyId || !rating || !comment || !comment.trim()) {
+      return res.status(400).json({ message: 'Property ID, rating (1-5), and comment are required' });
     }
 
-    if (rating < 1 || rating > 5) {
-      return res.status(400).json({ message: 'Rating must be between 1 and 5' });
+    const numericRating = Number(rating);
+    if (Number.isNaN(numericRating) || numericRating < 1 || numericRating > 5) {
+      return res.status(400).json({ message: 'Rating must be between 1 and 5 stars' });
     }
 
-    // Optional but premium feature: verify if user had a booking on this listing
-    const bookings = await BookingModel.find({
-      listing: listingId,
-      guest: req.user.id,
-      status: 'confirmed'
-    });
+    let targetBooking = null;
+    if (bookingId) {
+      targetBooking = await BookingModel.findById(bookingId);
+      if (!targetBooking || targetBooking.guestId.toString() !== req.user.id.toString()) {
+        return res.status(403).json({ message: 'Invalid booking for review' });
+      }
+      if (!['confirmed', 'completed'].includes(targetBooking.status)) {
+        return res.status(400).json({ message: 'Only confirmed or completed stays can be reviewed' });
+      }
+    } else {
+      const bookings = await BookingModel.find({
+        propertyId,
+        guestId: req.user.id
+      });
+      targetBooking = bookings.find((b) => ['confirmed', 'completed'].includes(b.status));
+      if (!targetBooking) {
+        return res.status(400).json({ message: 'You need a confirmed or completed stay to review this property' });
+      }
+    }
 
-    if (bookings.length === 0) {
-      return res.status(400).json({ message: 'You must have a confirmed reservation to review this listing' });
+    const existing = await ReviewModel.findOne({ bookingId: targetBooking._id.toString() });
+    if (existing) {
+      return res.status(400).json({ message: 'You have already submitted a review for this stay' });
     }
 
     const review = await ReviewModel.create({
-      listing: listingId,
-      user: req.user.id,
-      rating: Number(rating),
-      comment
+      propertyId: propertyId.toString(),
+      bookingId: targetBooking._id.toString(),
+      guestId: req.user.id,
+      rating: numericRating,
+      comment: comment.trim()
     });
 
     res.status(201).json(review);
@@ -40,12 +56,12 @@ export const createReview = async (req, res) => {
   }
 };
 
-// @desc    Get all reviews for a listing
-// @route   GET /api/reviews/listing/:id
+// @desc    Get all reviews for a property
+// @route   GET /api/reviews/property/:id  (and /api/reviews/listing/:id)
 // @access  Public
-export const getReviewsForListing = async (req, res) => {
+export const getReviewsForProperty = async (req, res) => {
   try {
-    const reviews = await ReviewModel.find({ listing: req.params.id }, true); // true to populate user info
+    const reviews = await ReviewModel.find({ propertyId: req.params.id }, true);
     res.json(reviews);
   } catch (error) {
     console.error('Get reviews error:', error);

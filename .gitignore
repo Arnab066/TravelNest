@@ -12,6 +12,7 @@ yarn-error.log*
 
 # Databases (exclude local mock database state)
 backend/data/local_db.json
+backend/uploads/
 
 # Local environment configurations
 .env

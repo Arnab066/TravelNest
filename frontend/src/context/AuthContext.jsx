@@ -2,32 +2,36 @@ import React, { createContext, useState, useEffect, useContext } from 'react';
 
 const AuthContext = createContext(null);
 
-export const API_BASE = import.meta.env.VITE_API_URL || (typeof window !== 'undefined' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1' ? '/api' : 'http://localhost:5000/api');
+export const API_BASE =
+  import.meta.env.VITE_API_URL ||
+  (typeof window !== 'undefined' &&
+  window.location.hostname !== 'localhost' &&
+  window.location.hostname !== '127.0.0.1'
+    ? '/api'
+    : 'http://localhost:5000/api');
 
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [token, setToken] = useState(localStorage.getItem('travelnest_token') || null);
 
+  const authHeaders = (extra = {}) => ({
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...extra
+  });
+
   useEffect(() => {
     const fetchUser = async () => {
-      if (!token) {
-        setLoading(false);
-        return;
-      }
-
       try {
         const res = await fetch(`${API_BASE}/auth/me`, {
-          headers: {
-            'Authorization': `Bearer ${token}`
-          }
+          credentials: 'include',
+          headers: token ? { Authorization: `Bearer ${token}` } : {}
         });
 
         if (res.ok) {
           const data = await res.json();
           setUser(data);
         } else {
-          // Token expired or invalid
           localStorage.removeItem('travelnest_token');
           setToken(null);
           setUser(null);
@@ -43,81 +47,99 @@ export const AuthProvider = ({ children }) => {
   }, [token]);
 
   const login = async (email, password) => {
-    setLoading(true);
     try {
       const res = await fetch(`${API_BASE}/auth/login`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password })
       });
 
       const data = await res.json();
-
       if (!res.ok) {
         throw new Error(data.message || 'Login failed');
       }
 
-      localStorage.setItem('travelnest_token', data.token);
-      setToken(data.token);
-      setUser({
-        _id: data._id,
-        name: data.name,
-        email: data.email,
-        role: data.role
-      });
-      return { success: true };
+      if (data.token) {
+        localStorage.setItem('travelnest_token', data.token);
+        setToken(data.token);
+      }
+      setUser(data);
+      return { success: true, user: data };
     } catch (err) {
-      console.error('Login request error:', err);
       return { success: false, error: err.message };
-    } finally {
-      setLoading(false);
     }
   };
 
-  const register = async (name, email, password, role) => {
-    setLoading(true);
+  const register = async (name, email, password, role = 'guest', phone = '') => {
     try {
       const res = await fetch(`${API_BASE}/auth/register`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ name, email, password, role })
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, email, password, role, isHost: role === 'host', phone })
       });
 
       const data = await res.json();
-
       if (!res.ok) {
         throw new Error(data.message || 'Registration failed');
       }
 
-      localStorage.setItem('travelnest_token', data.token);
-      setToken(data.token);
-      setUser({
-        _id: data._id,
-        name: data.name,
-        email: data.email,
-        role: data.role
-      });
-      return { success: true };
+      if (data.token) {
+        localStorage.setItem('travelnest_token', data.token);
+        setToken(data.token);
+      }
+      setUser(data);
+      return { success: true, user: data };
     } catch (err) {
-      console.error('Registration request error:', err);
       return { success: false, error: err.message };
-    } finally {
-      setLoading(false);
     }
   };
 
-  const logout = () => {
-    localStorage.removeItem('travelnest_token');
-    setToken(null);
-    setUser(null);
+  const becomeHost = async () => {
+    try {
+      const res = await fetch(`${API_BASE}/auth/become-host`, {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: authHeaders({ 'Content-Type': 'application/json' })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Could not enable Host Mode');
+      setUser(data);
+      return { success: true, user: data };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  };
+
+  const logout = async () => {
+    try {
+      await fetch(`${API_BASE}/auth/logout`, {
+        method: 'POST',
+        credentials: 'include'
+      });
+    } catch (err) {
+      console.error('Logout request failed:', err);
+    } finally {
+      localStorage.removeItem('travelnest_token');
+      setToken(null);
+      setUser(null);
+    }
   };
 
   return (
-    <AuthContext.Provider value={{ user, token, loading, login, register, logout }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        token,
+        loading,
+        login,
+        register,
+        logout,
+        becomeHost,
+        authHeaders
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

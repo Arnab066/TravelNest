@@ -1,10 +1,11 @@
 import express from 'express';
-import { createReview, getReviewsForListing } from '../controllers/reviewController.js';
+import { createReview, getReviewsForProperty } from '../controllers/reviewController.js';
 import { protect } from '../middleware/authMiddleware.js';
 
 const router = express.Router();
 
 router.post('/', protect, createReview);
-router.get('/listing/:id', getReviewsForListing);
+router.get('/property/:id', getReviewsForProperty);
+router.get('/listing/:id', getReviewsForProperty);
 
 export default router;
