@@ -1,153 +1,373 @@
-# 🏠 TravelNest – Property Booking Platform
+# TravelNest – Property Booking Platform
 
-TravelNest is a premium, modern, full-stack vacation rental and lodging reservation platform. Built as a monorepo, TravelNest offers a fully responsive interface with distinct role-based journeys for guests and hosts.
+TravelNest is a full-stack vacation rental and property booking platform that connects guests with property hosts. It provides separate experiences for discovering properties, managing reservations, publishing listings, and handling guest reviews.
 
-<div align="left">
-  <img src="https://img.shields.io/badge/React-19.2-61DAFB?style=for-the-badge&logo=react&logoColor=black" alt="React 19" />
-  <img src="https://img.shields.io/badge/Vite-8.1-646CFF?style=for-the-badge&logo=vite&logoColor=white" alt="Vite" />
-  <img src="https://img.shields.io/badge/Node.js-v18+-339933?style=for-the-badge&logo=nodedotjs&logoColor=white" alt="Node.js" />
-  <img src="https://img.shields.io/badge/Express.js-4.19-000000?style=for-the-badge&logo=express&logoColor=white" alt="Express" />
-  <img src="https://img.shields.io/badge/MongoDB-Mongoose-47A248?style=for-the-badge&logo=mongodb&logoColor=white" alt="MongoDB" />
-  <img src="https://img.shields.io/badge/Vercel-Serverless-000000?style=for-the-badge&logo=vercel&logoColor=white" alt="Vercel" />
-</div>
+Built as a monorepo using React, Vite, Node.js, Express.js, and MongoDB, the application also includes a local JSON database fallback, allowing it to run without an external database configuration.
+
+**Technology Stack:** React 19 · Vite · Node.js · Express.js · MongoDB · Mongoose · JWT
 
 ---
 
-## ✨ Features at a Glance
+## Features at a Glance
 
-### 👤 Guest Experience
-*   🔍 **Property Discovery**: Browse dynamic feeds, switch property categories, and search listings by location keywords.
-*   📅 **Interactive Booking**: Calculate checkout prices instantly using check-in/check-out dates and guest counters.
-*   📊 **Stays Dashboard**: Track active reservations, see real-time statuses (Pending, Confirmed, Cancelled), and request cancellations.
-*   ⭐ **Verified Reviews**: Submit 1-to-5 star ratings and written feedback linked directly to confirmed stays.
+### Guest Experience
 
-### 🔑 Host Experience
-*   📈 **Host Control Panel**: Dedicated dashboard to monitor owned listings and handle reservation requests.
-*   ✏️ **Listing Management**: Dynamic form validations to list new properties, choose categories, upload cover photos, set rates, and customize guest limits/bedroom details.
-*   🛠️ **Reservation Moderation**: Approve or decline incoming booking requests from guests.
-*   🔄 **Instant Recalculation**: Automated average score aggregates updated whenever guests submit reviews.
+- **Property Discovery:** Browse available properties, explore categories, and search listings using location keywords.
+- **Property Details:** View property descriptions, images, pricing, amenities, and host information.
+- **Booking Management:** Select check-in and check-out dates, specify the number of guests, and view the calculated booking price.
+- **Stays Dashboard:** View personal reservations and track booking statuses, including pending, confirmed, rejected, and cancelled.
+- **Property Reviews:** Submit ratings and written reviews for properties after obtaining a confirmed reservation.
 
-### ⚙️ Core Engineering
-*   🔌 **Dual-Mode Database Layer**: Dynamically connects to **MongoDB (via Mongoose)** if a connection string is supplied. If not, it falls back to a **Local JSON File-based Database (`local_db.json`)**, ensuring the project runs out of the box with zero external configuration!
-*   🛡️ **JWT User Authentication**: Encrypted password hashing and stateless authorization middleware.
-*   🎨 **Modular Component Design**: Custom-coded routing and responsive styles using **Vanilla CSS with CSS Custom Properties** for premium visual quality.
+### Host Experience
+
+- **Host Dashboard:** View and manage properties published by the host.
+- **Listing Management:** Create, update, and delete property listings.
+- **Property Configuration:** Set property descriptions, locations, prices, categories, images, amenities, and guest capacity.
+- **Reservation Management:** View incoming booking requests and approve or reject reservations.
+- **Booking Control:** Manage reservations associated with the host's properties.
+
+### Core Engineering
+
+- **Dual-Mode Database Layer:** Uses MongoDB through Mongoose when `MONGO_URI` is configured. Otherwise, it falls back to a local JSON-based database.
+- **JWT Authentication:** Implements token-based authentication with protected API routes.
+- **Password Security:** Hashes user passwords using bcryptjs before storing them.
+- **Role-Based Authorization:** Separates guest and host permissions to control access to protected operations.
+- **RESTful API Architecture:** Organizes backend functionality into dedicated routes, controllers, and middleware.
+- **Responsive Frontend:** Uses reusable React components and custom CSS with CSS Custom Properties.
 
 ---
 
-## 🗺️ System Flowchart
+## System Flowchart
 
-The following diagram illustrates the flow from the client (guest/host) to the backend router, middleware validation, and the dual-mode database engine.
+The following diagram illustrates how the frontend communicates with the Express backend, how authentication is handled, and how application data is stored through the database adapter.
 
 ```mermaid
 graph TD
-    %% Define Nodes and Connections
-    subgraph Frontend ["React UI (Vite)"]
-        A["App.jsx (State Router)"] --> B["Navbar.jsx"]
-        A --> C["Home.jsx (Browse Listings)"]
-        A --> D["ListingDetail.jsx (Book / Review)"]
-        A --> E["Dashboard.jsx (Host Control / Stays)"]
-        F["AuthProvider (Session State)"] -.->|Provides Token & Profile| A
+    subgraph Frontend ["Frontend - React and Vite"]
+        A["App.jsx - View Controller"]
+        B["Navbar"]
+        C["Home - Property Discovery"]
+        D["ListingDetail - Booking and Reviews"]
+        E["Dashboard - Guest and Host"]
+        F["AuthContext - Session Management"]
+
+        A --> B
+        A --> C
+        A --> D
+        A --> E
+        F -.-> A
     end
 
-    A -->|Fetch HTTP API Request| G["Express Server (server.js)"]
+    A -->|"HTTP Requests using Fetch API"| G["Express Backend"]
 
-    subgraph Backend ["Express Backend API"]
-        G --> H["Router Manager"]
-        H --> H1["/api/auth"]
-        H --> H2["/api/listings"]
-        H --> H3["/api/bookings"]
-        H --> H4["/api/reviews"]
+    subgraph Backend ["Backend - Express.js"]
+        G --> H["API Routes"]
+        H --> H1["Authentication Routes"]
+        H --> H2["Listing Routes"]
+        H --> H3["Booking Routes"]
+        H --> H4["Review Routes"]
 
-        H3 -->|protect middleware| I["JWT Authenticator"]
-        H4 -->|protect middleware| I
+        H1 --> I["Authentication Controller"]
+        H2 --> J["Listing Controller"]
+        H3 --> K["Booking Controller"]
+        H4 --> L["Review Controller"]
+
+        H3 --> M["JWT Protection Middleware"]
+        H4 --> M
+        H2 --> M
     end
 
-    subgraph Controllers ["Controllers & Logic"]
-        H1 --> C1["authController.js"]
-        H2 --> C2["listingController.js"]
-        I -->|If Valid Token| C3["bookingController.js"]
-        I -->|If Valid Token| C4["reviewController.js"]
-    end
+    subgraph DataLayer ["Database Layer"]
+        I --> N["Database Adapter - dbStore.js"]
+        J --> N
+        K --> N
+        L --> N
 
-    subgraph DataLayer ["Dual-Mode Database Layer"]
-        C1 & C2 & C3 & C4 --> DB_ADAPTER["db.js Adapter Check"]
-        DB_ADAPTER -->|MONGO_URI configured| DB_MONGO[("MongoDB via Mongoose")]
-        DB_ADAPTER -->|No MONGO_URI env| DB_JSON[("Local JSON File Store (local_db.json)")]
+        N --> O{"MONGO_URI Configured?"}
+        O -->|"Yes"| P[("MongoDB via Mongoose")]
+        O -->|"No"| Q[("Local JSON Database")]
     end
 ```
 
+### Application Workflow
+
+1. A guest or host interacts with the React frontend.
+2. The frontend sends HTTP requests to the Express API using the Fetch API.
+3. Express routes direct requests to their respective controllers.
+4. Protected routes pass through JWT authentication middleware.
+5. The middleware verifies the token and retrieves the authenticated user's information.
+6. Controllers execute the requested operations and communicate with the database adapter.
+7. The adapter uses MongoDB or the local JSON database, depending on the available configuration.
+8. The backend returns the response to the frontend, where the interface updates accordingly.
+
 ---
 
-## 📂 Project Structure
+## Project Structure
 
 ```text
-Travelnest/
+TravelNest/
+├── api/
+│   └── index.js                  # Serverless API entry point
+│
 ├── backend/
-│   ├── config/          # DB connection & environment setups
-│   ├── controllers/     # Authentication, Listing, Booking, and Review controllers
-│   ├── middleware/      # Authorization & JWT verification middlewares
-│   ├── models/          # Schemas & dbStore unified database adapter
-│   ├── routes/          # Express API route endpoints
-│   ├── scripts/         # Mock database seeding script
-│   └── server.js        # Entry server point
+│   ├── config/
+│   │   └── db.js                 # Database connection and fallback setup
+│   │
+│   ├── controllers/
+│   │   ├── authController.js     # Registration and login logic
+│   │   ├── listingController.js  # Property listing operations
+│   │   ├── bookingController.js  # Booking management
+│   │   └── reviewController.js   # Review operations
+│   │
+│   ├── data/
+│   │   ├── defaultData.js        # Default application data
+│   │   └── default_db.json       # Default JSON database data
+│   │
+│   ├── middleware/
+│   │   └── authMiddleware.js     # JWT verification and role authorization
+│   │
+│   ├── models/
+│   │   ├── dbStore.js            # Unified database adapter
+│   │   └── mongooseModels.js     # Mongoose schemas and models
+│   │
+│   ├── routes/
+│   │   ├── authRoutes.js         # Authentication endpoints
+│   │   ├── listingRoutes.js      # Property endpoints
+│   │   ├── bookingRoutes.js      # Booking endpoints
+│   │   └── reviewRoutes.js       # Review endpoints
+│   │
+│   ├── scripts/
+│   │   └── seed.js               # Demo database seeding
+│   │
+│   ├── .env.example              # Backend environment template
+│   ├── server.js                 # Express application entry point
+│   └── package.json
+│
 ├── frontend/
-│   ├── public/          # Static elements
+│   ├── public/                   # Static assets
 │   ├── src/
-│   │   ├── components/  # Navbars, Auth modals, and overlay components
-│   │   ├── context/     # Auth Context API session handlers
-│   │   ├── pages/       # Home listings feed, details view, guest/host dashboards
-│   │   ├── index.css    # Clean global CSS design system
-│   │   ├── App.jsx      # Navigation routing controller
-│   │   └── main.jsx     # Document mounting root
-│   └── index.html       # SEO optimized HTML header shell
-└── package.json         # Root manager scripts
+│   │   ├── assets/               # Frontend images and assets
+│   │   ├── components/
+│   │   │   ├── AuthModal.jsx     # Authentication modal
+│   │   │   └── Navbar.jsx        # Navigation and search
+│   │   │
+│   │   ├── context/
+│   │   │   └── AuthContext.jsx   # Authentication state management
+│   │   │
+│   │   ├── pages/
+│   │   │   ├── Home.jsx          # Property discovery
+│   │   │   ├── ListingDetail.jsx # Property details and booking
+│   │   │   └── Dashboard.jsx     # Guest and host dashboard
+│   │   │
+│   │   ├── App.jsx               # Main application and view controller
+│   │   ├── index.css             # Global styles
+│   │   └── main.jsx              # React application entry point
+│   │
+│   ├── index.html
+│   └── package.json
+│
+├── .gitignore
+├── package.json                 # Root monorepo configuration
+└── README.md
 ```
 
 ---
 
-## 🚀 Getting Started
+## Getting Started
+
+Follow these steps to run TravelNest locally.
 
 ### Prerequisites
-*   Node.js (v18.0.0 or higher recommended)
-*   npm (v9.0.0 or higher)
 
-### 1. Installation
-Clone the repository and run the root installation script to download all client, server, and monorepo developer tools:
+Make sure the following tools are installed:
+
+- Node.js (v18 or higher recommended)
+- npm (v9 or higher)
+- Git
+
+### 1. Clone the Repository
+
+```bash
+git clone https://github.com/Arnab066/TravelNest.git
+cd TravelNest
+```
+
+### 2. Install Dependencies
+
+Install the root, backend, and frontend dependencies using the provided installation script.
+
 ```bash
 npm run install-all
 ```
 
-### 2. Environment Configuration
-Create a `.env` file inside the `backend/` directory:
+### 3. Environment Configuration
+
+Create a `.env` file inside the `backend/` directory.
+
 ```env
 PORT=5000
-JWT_SECRET=travelnest_secret_key_123
+JWT_SECRET=your_secure_jwt_secret
 
-# Optional: Add MongoDB connection string to use real MongoDB instead of JSON fallback
-# MONGO_URI=mongodb+srv://username:password@cluster.mongodb.net/dbname
+# Optional: Configure MongoDB Atlas
+MONGO_URI=mongodb+srv://username:password@cluster.mongodb.net/travelnest
 ```
 
-### 3. Seed Database
-Run the database seed script to populate test accounts and 6 premium sample listings:
+**Database Configuration:**
+
+- If `MONGO_URI` is configured and the connection succeeds, TravelNest uses MongoDB through Mongoose.
+- If `MONGO_URI` is missing or the connection fails, the application falls back to its local JSON database.
+
+For local development without MongoDB, you can omit `MONGO_URI`.
+
+### 4. Seed the Database
+
+To populate the database with demo users and sample property listings, run:
+
 ```bash
 npm run seed --prefix backend
 ```
 
-### 4. Running Locally
-Launch both the Express backend and React Vite frontend concurrently in development mode:
+The seed script creates:
+
+- One host account
+- One guest account
+- Six sample property listings
+
+**Important:** When using MongoDB, the seed script deletes existing users, listings, bookings, and reviews before inserting the demo data. Do not run it against a database containing data you want to preserve.
+
+### 5. Run the Application
+
+Start the frontend and backend together from the project root:
+
 ```bash
 npm run dev
 ```
-*   **Frontend Client**: `http://localhost:5173/`
-*   **Backend REST API**: `http://localhost:5000/`
+
+The application will be available at:
+
+| Service | URL |
+|---|---|
+| Frontend | http://localhost:5173 |
+| Backend API | http://localhost:5000 |
+| Backend API Base | http://localhost:5000/api |
 
 ---
 
-## 🔑 Demo Credentials
-To test the application flows instantly, use these seeded user credentials:
-*   **Host Account**:
-    *   **Email**: `host@travelnest.com`
-    *   **Password**: `password123`
-*   **Guest Account**:
-    *   **Email**: `guest@travelnest.com`
-    *   **Password**: `password123`
+## REST API Overview
+
+The backend exposes RESTful endpoints for authentication, property listings, bookings, and reviews.
+
+| Module | Method | Endpoint | Access |
+|---|---|---|---|
+| Authentication | POST | `/api/auth/register` | Public |
+| Authentication | POST | `/api/auth/login` | Public |
+| Authentication | GET | `/api/auth/me` | Protected |
+| Listings | GET | `/api/listings` | Public |
+| Listings | GET | `/api/listings/:id` | Public |
+| Listings | POST | `/api/listings` | Host |
+| Listings | PUT | `/api/listings/:id` | Host |
+| Listings | DELETE | `/api/listings/:id` | Host |
+| Bookings | POST | `/api/bookings` | Protected |
+| Bookings | GET | `/api/bookings` | Protected |
+| Bookings | PATCH | `/api/bookings/:id/status` | Protected |
+| Reviews | POST | `/api/reviews` | Protected |
+| Reviews | GET | `/api/reviews/listing/:id` | Public |
+
+Protected endpoints require a valid JWT in the request header:
+
+```http
+Authorization: Bearer <your_jwt_token>
+```
+
+Host-only listing operations additionally verify the user's role and listing ownership.
+
+---
+
+## Demo Credentials
+
+Use the following accounts after running the database seed script.
+
+### Host Account
+
+| Field | Value |
+|---|---|
+| Email | `host@travelnest.com` |
+| Password | `password123` |
+| Role | Host |
+
+### Guest Account
+
+| Field | Value |
+|---|---|
+| Email | `guest@travelnest.com` |
+| Password | `password123` |
+| Role | Guest |
+
+These are development credentials intended for testing. Do not use them in a production environment.
+
+---
+
+## Technical Highlights
+
+### Authentication and Authorization
+
+TravelNest uses JSON Web Tokens (JWT) to authenticate users.
+
+- Passwords are hashed using bcryptjs.
+- Successful registration and login return a JWT.
+- The frontend stores the token in browser local storage.
+- Protected API requests send the token through the Authorization header.
+- Backend middleware verifies the token and attaches the authenticated user to the request.
+- Role-based authorization restricts host-specific operations.
+
+### Dual-Mode Database Architecture
+
+The database adapter provides a common interface for working with two storage options.
+
+**MongoDB Mode**
+
+- Uses Mongoose models and schemas.
+- Connects through the `MONGO_URI` environment variable.
+- Supports persistent database storage.
+
+**Local JSON Mode**
+
+- Uses a JSON file for local data storage.
+- Provides fallback functionality when MongoDB is not configured or cannot be reached.
+- Implements database-like operations through the `dbStore.js` adapter.
+
+This approach makes local development possible without requiring a MongoDB connection.
+
+### Booking and Review Workflow
+
+1. A guest selects a property and submits a booking request.
+2. The backend creates the reservation with a pending status.
+3. The host views incoming requests through the dashboard.
+4. The host can confirm or reject a reservation.
+5. The guest or host can cancel a reservation.
+6. A guest with a confirmed reservation can submit a rating and written review.
+
+---
+
+## Future Improvements
+
+Potential improvements for future versions include:
+
+- Integrate a payment gateway for online reservations.
+- Add date-based property availability and booking conflict prevention.
+- Introduce image upload and cloud-based image storage.
+- Add pagination and advanced property filtering.
+- Improve booking validation and reservation lifecycle management.
+- Add automated tests for API endpoints and authentication.
+- Introduce more granular host and guest authorization.
+- Add deployment monitoring and production-ready security configurations.
+
+---
+
+**[Live Demo](YOUR_DEPLOYED_URL)** | **[GitHub Repository](https://github.com/Arnab066/TravelNest)**
+
+---
+
+## License
+
+This project is developed for educational and portfolio purposes. Add a formal license file if you intend to distribute it under a specific open-source license.
